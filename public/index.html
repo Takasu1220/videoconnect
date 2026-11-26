@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>期間限定動画掲示板 - Streamable共有</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header>
+    <div class="header-inner">
+      <div>
+        <h1 class="site-title">🎬 一期一会・期間限定動画広場</h1>
+        <div class="site-sub">指定時間で消えるリアルタイム動画共有サイト</div>
+      </div>
+      <button class="admin-btn" id="adminLoginBtn">管理人認証</button>
+    </div>
+  </header>
+
+  <nav>
+    <div class="nav-inner">
+      <a href="#top">トップ</a>
+      <a href="#post-section">動画を投稿する</a>
+      <a href="#list-section">公開中の動画一覧</a>
+      <a href="https://streamable.com" class="create-link" target="_blank">＋ 動画をアップする (Streamable)</a>
+    </div>
+  </nav>
+
+  <div class="container" id="top">
+    <main>
+      <div class="box" id="post-section">
+        <div class="box-header">📹 動画の投稿（サイト側でタイトル・期間を設定）</div>
+        <div class="box-body">
+          <form id="postForm">
+            <input type="text" name="title" placeholder="動画タイトル（サイト上で表示される名前）" required>
+            <input type="text" name="author" id="authorInput" placeholder="投稿者名（未入力の場合は「名無しの投稿者」）">
+            <input type="url" name="videoUrl" placeholder="StreamableのURL（例：https://streamable.comxxxxxx）" required>
+            
+            <label style="font-size: 0.9em; font-weight: bold;">公開期間（過ぎると自動消滅）：</label>
+            <select name="durationHours" class="duration-select">
+              <option value="24">24時間（1日限定）</option>
+              <option value="48" selected>48時間（2日間・標準）</option>
+              <option value="72">72時間（3日間）</option>
+            </select>
+
+            <textarea name="description" rows="3" placeholder="動画の解説・見どころ・設定など"></textarea>
+            <button type="submit" class="submit-btn">この設定で動画を公開する</button>
+          </form>
+        </div>
+      </div>
+
+      <div class="box" id="list-section">
+        <div class="box-header">
+          <span>📺 現在公開中の動画（期限切れは自動消滅）</span>
+          <span id="postCount" style="font-size: 0.85em; font-weight: normal;">全 0 本</span>
+        </div>
+        <div class="box-body" id="gallery"></div>
+      </div>
+    </main>
+
+    <aside>
+      <div class="box">
+        <div class="box-header">🧭 投稿の手順</div>
+        <div class="box-body side-menu">
+          <a href="https://streamable.com" class="btn-tetsudesign" target="_blank">📤 1. Streamableで動画UP</a>
+          <p style="font-size: 0.85em; color: #555; line-height: 1.5;">
+            ① 上のボタンからStreamableに動画をアップロード<br>
+            ② 発行されたURL（<code>://streamable.com〇〇</code>）をコピー<br>
+            ③ 左のフォームに貼って、タイトルと期間を決めて公開！
+          </p>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-header">⏳ 期間限定ルール</div>
+        <div class="box-body" style="font-size: 0.85em; line-height: 1.6;">
+          <p style="margin-top:0;">・投稿時に選んだ<strong>24〜72時間</strong>が過ぎると自動的にリストから消滅します。</p>
+          <p style="margin-bottom:0;">・ユーザーIDは初回アクセス時に固定されます。</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    let fixedUserKey = localStorage.getItem('fixedUserKey');
+    if (!fixedUserKey) {
+      fixedUserKey = 'user_' + Math.random().toString(36).substring(2) + Date.now().toString(36);
+      localStorage.setItem('fixedUserKey', fixedUserKey);
+    }
+
+    if (localStorage.getItem('isAdmin') === 'true') {
+      document.getElementById('adminLoginBtn').textContent = '★KANRININ ログイン中';
+      document.getElementById('adminLoginBtn').style.background = '#dc3545';
+      document.getElementById('adminLoginBtn').style.color = 'white';
+    }
+
+    document.getElementById('adminLoginBtn').addEventListener('click', async () => {
+      const secret = prompt('管理人パスワードを入力してください：');
+      if (!secret) return;
+      const res = await fetch('/api/verify-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret: secret })
+      });
+      if (res.ok) {
+        fixedUserKey = secret;
+        localStorage.setItem('fixedUserKey', fixedUserKey);
+        localStorage.setItem('isAdmin', 'true');
+        alert('管理人（KANRININ）として認証されました！');
+        location.reload();
+      } else {
+        alert('パスワードが違います。');
+      }
+    });
+
+    document.getElementById('authorInput').value = localStorage.getItem('savedAuthor') || '';
+
+    async function loadVideos() {
+      const res = await fetch('/api/videos');
+      const videos = await res.json();
+      
+      document.getElementById('postCount').textContent = `全 ${videos.length} 本`;
+      const gallery = document.getElementById('gallery');
+
+      if (!Array.isArray(videos) || videos.length === 0) {
+        gallery.innerHTML = '<p style="color:#666; text-align:center;">現在公開中の動画はありません。最初の動画を投稿しましょう！</p>';
+        return;
+      }
+
+      const isAdmin = localStorage.getItem('isAdmin') === 'true';
+      
+      gallery.innerHTML = videos.map(v => {
+        const idClass = v.userId === 'KANRININ' ? 'admin-id' : 'user-id';
+        const deleteBtnHtml = isAdmin 
+          ? `<button class="delete-btn" onclick="deleteVideo(${v.id})">🗑️ 削除</button>` 
+          : '';
+        
+        const commentsHtml = (v.comments || []).map(c => {
+          const cIdClass = c.userId === 'KANRININ' ? 'admin-id' : 'user-id';
+          return `
+            <div class="comment-item">
+              <strong>${c.author}</strong> <span class="${cIdClass}">${c.userId}</span>
+              <span style="color:#888; font-size:0.85em;">(${c.createdAt})</span><br>
+              <span>${c.text}</span>
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div class="post-item">
+            <div class="post-header">
+              <div>
+                <span class="expire-badge">⏳ あと約 ${v.remainingHours} 時間で消滅</span>
+                <h3 class="post-title">${v.title}</h3>
+              </div>
+              <div class="post-meta">
+                投稿者: <strong>${v.author}</strong> <span class="${idClass}">${v.userId}</span> / ${v.createdAt}
+                ${deleteBtnHtml}
+              </div>
+            </div>
+
+            <div class="video-wrapper">
+              <iframe src="https://streamable.come/${v.videoId}" frameborder="0" allowfullscreen></iframe>
+            </div>
+
+            <div class="post-desc">${v.description || ''}</div>
+
+            <div class="comments-area">
+              <div style="font-weight:bold; font-size:0.9em; margin-bottom:5px; color:#444;">💬 コメント (${(v.comments || []).length}件)</div>
+              <div class="comment-list">
+                ${commentsHtml || '<div style="color:#888; font-size:0.85em;">コメントはまだありません</div>'}
+              </div>
+              <form class="comment-form" onsubmit="submitComment(event, ${v.id})">
+                <input type="text" name="commentText" placeholder="感想やコメントを書く..." required>
+                <button type="submit">送信</button>
+              </form>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    document.getElementById('postForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      localStorage.setItem('savedAuthor', document.getElementById('authorInput').value);
+
+      const res = await fetch('/api/videos', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: e.target.title.value,
+          author: e.target.author.value,
+          videoUrl: e.target.videoUrl.value,
+          durationHours: e.target.durationHours.value,
+          description: e.target.description.value,
+          userKey: fixedUserKey
+        })
+      });
+
+      if (res.ok) {
+        e.target.title.value = '';
+        e.target.videoUrl.value = '';
+        e.target.description.value = '';
+        loadVideos();
+      } else {
+        const err = await res.json();
+        alert(err.error || '投稿に失敗しました');
+      }
+    });
+
+    async function submitComment(e, postId) {
+      e.preventDefault();
+      const input = e.target.commentText;
+      const author = document.getElementById('authorInput').value || '名無しの閲覧者';
+
+      await fetch(`/api/videos/${postId}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ author: author, userKey: fixedUserKey, text: input.value })
+      });
+
+      input.value = '';
+      loadVideos();
+    }
+
+    async function deleteVideo(postId) {
+      if (!confirm('本当にこの動画を削除しますか？')) return;
+      const res = await fetch(`/api/videos/${postId}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userKey: fixedUserKey })
+      });
+      if (res.ok) loadVideos();
+    }
+
+    loadVideos();
+  </script>
+</body>
+</html>
